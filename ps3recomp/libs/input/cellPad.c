@@ -822,6 +822,34 @@ static int kbm_wheel_mode(void)
     return m;
 }
 
+/// Set by the game (project/r2_pcextra.cpp) while the front end is loaded: the main menu and its screens,
+/// where the mouse buttons and the wheel work the menus (kbm_menu_mouse).
+volatile int g_port_front_end = 0;
+
+/// A key code from controls.txt that is a mouse button or a wheel direction.
+static int kbm_is_mouse_vk(int vk)
+{
+    return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2 ||
+           vk == KBM_WHEEL_UP || vk == KBM_WHEEL_DOWN;
+}
+
+/// The mouse in the front-end menus: they have no pointer and read the d-pad and Cross / Circle, so the gameplay
+/// bindings (left click = fire = R1, right click = aim = L1, wheel = switch weapon = Triangle) switched pages and
+/// opened options instead of choosing. Here the left button is Cross (choose), the right button Circle (back) and
+/// the wheel the d-pad up / down; buttons that only mouse bindings pressed are dropped, keys keep theirs.
+static u16 kbm_menu_mouse(u16 btns, u16 kb_btns, u16 mouse_btns, int wheel_up, int wheel_down)
+{
+    btns = (u16)(btns & ~(mouse_btns & ~kb_btns));
+    if (!g_kbm_capture) return btns;
+    u16 m = 0;
+    if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) m |= CELL_PAD_CTRL_CROSS;
+    if (GetAsyncKeyState(VK_RBUTTON) & 0x8000) m |= CELL_PAD_CTRL_CIRCLE;
+    btns |= pad_kb_confirm(m);
+    if (wheel_up) btns |= CELL_PAD_CTRL_UP;
+    if (wheel_down) btns |= CELL_PAD_CTRL_DOWN;
+    return btns;
+}
+
 static void pad_poll_keyboard(void)
 {
     static int off = -1;
@@ -889,6 +917,8 @@ static void pad_poll_keyboard(void)
       if (tn < s_scope_dn_until && wheel_dn_frames < 1) wheel_dn_frames = 1; }
 
     u16 btns = 0; int lx = 0, ly = 0, krx = 0, kry = 0, interact = 0;
+    u16 kb_btns = 0, mouse_btns = 0;
+    const int wheel_up_now = wheel_up_frames > 0, wheel_dn_now = wheel_dn_frames > 0;
     u16 wup_btn = 0;   /* v190e: buttons the wheel-up notch pressed this poll */
     int wheel_key = 0; /* PORT_KBM_WHEEL: a key bound to the weapon wheel button is held (not a mouse-wheel notch) */
     int l2_held = 0;   /* KBM_L2_*: the L2 keys held (Crouch / Sprint rows; a key with no row = crouch) */
@@ -901,6 +931,7 @@ static void pad_poll_keyboard(void)
         if (!down) continue;
         switch (s_kbm[i].act) {
         case KA_BTN: btns |= s_kbm[i].btn; if (vk == KBM_WHEEL_UP) wup_btn |= s_kbm[i].btn;
+                     if (kbm_is_mouse_vk(vk)) mouse_btns |= s_kbm[i].btn; else kb_btns |= s_kbm[i].btn;
                      if ((s_kbm[i].btn & KBM_WHEEL_BTN) && vk != KBM_WHEEL_UP && vk != KBM_WHEEL_DOWN) wheel_key = 1;
                      if (s_kbm[i].btn == CELL_PAD_CTRL_L2)
                          l2_held |= s_kbm[i].role == KBM_ROLE_SPRINT ? KBM_L2_SPRINT : KBM_L2_CROUCH; break;
@@ -1064,6 +1095,8 @@ static void pad_poll_keyboard(void)
         lx = ly = 0;   /* the stick would fight the d-pad on some screens */
         menu_raw = 1;  /* v162b: menus read raw buttons -- the controller-screen swap (e.g. crouch <-> d-pad up) must not apply */
       } }
+    if (g_port_front_end)
+        btns = kbm_menu_mouse(btns, kb_btns, mouse_btns, wheel_up_now, wheel_dn_now);
     if (g_port_space_start && (GetAsyncKeyState(VK_SPACE) & 0x8000)) btns |= CELL_PAD_CTRL_START;   /* v160v */
     /* v186: the front end's first-run screens (initial setup, notices) say
      * "Press the SPACE bar" -- the relabelled Start prompt -- but only Enter
