@@ -640,17 +640,26 @@ static int kbm_abs_delta(const RAWMOUSE* m, ULONGLONG now, long* dx, long* dy)
     return usable && labs(*dx) <= w / 4 && labs(*dy) <= h / 4;
 }
 
+/// Absolute packets become motion unless PORT_ABS_MOUSE=0, which restores dropping them: a pen tablet or a VM tool
+/// that starts moving the camera can be turned off without a rebuild.
+static int kbm_abs_mouse(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PORT_ABS_MOUSE"); on = !(e && *e == '0'); }
+    return on;
+}
+
 /// Feeds one raw mouse packet from the window hosting the renderer (its WM_INPUT) to the keyboard & mouse pad
 /// and the direct mouse look.
 void kbm_raw_mouse(const RAWMOUSE* m)
 {
     const ULONGLONG now = GetTickCount64();
     long dx = 0, dy = 0;
-    if (m->usFlags & MOUSE_MOVE_ABSOLUTE) {
+    if ((m->usFlags & MOUSE_MOVE_ABSOLUTE) && kbm_abs_mouse()) {
         if (!kbm_abs_delta(m, now, &dx, &dy)) dx = dy = 0;
-    } else {
+    } else if (!(m->usFlags & MOUSE_MOVE_ABSOLUTE)) {
         dx = m->lLastX; dy = m->lLastY;
-        s_raw_rel_ms = now;
+        if (dx || dy) s_raw_rel_ms = now;
     }
     if (dx || dy) {
         InterlockedExchangeAdd(&g_kbm_mouse_dx, dx);
