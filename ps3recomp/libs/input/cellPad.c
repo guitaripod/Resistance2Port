@@ -833,17 +833,37 @@ static int kbm_is_mouse_vk(int vk)
            vk == KBM_WHEEL_UP || vk == KBM_WHEEL_DOWN;
 }
 
+/// The left and right buttons as menu presses. A button already down when the window got the foreground back is
+/// dropped until it is released: the click that brings an alt-tabbed window back would otherwise press Cross and
+/// pick the entry under the highlight.
+static u16 kbm_menu_buttons(void)
+{
+    static int fg = -1, held_l = 0, held_r = 0;
+    const int now_fg = g_kbm_hwnd && GetForegroundWindow() == (HWND)g_kbm_hwnd;
+    const int l = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    const int r = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    if (now_fg && fg != 1) { held_l = l; held_r = r; }
+    fg = now_fg;
+    if (!l) held_l = 0;
+    if (!r) held_r = 0;
+    u16 m = 0;
+    if (l && !held_l) m |= CELL_PAD_CTRL_CROSS;
+    if (r && !held_r) m |= CELL_PAD_CTRL_CIRCLE;
+    return m;
+}
+
 /// The mouse in the front-end menus: they have no pointer and read the d-pad and Cross / Circle, so the gameplay
 /// bindings (left click = fire = R1, right click = aim = L1, wheel = switch weapon = Triangle) switched pages and
 /// opened options instead of choosing. Here the left button is Cross (choose), the right button Circle (back) and
 /// the wheel the d-pad up / down; buttons that only mouse bindings pressed are dropped, keys keep theirs.
 static u16 kbm_menu_mouse(u16 btns, u16 kb_btns, u16 mouse_btns, int wheel_up, int wheel_down)
 {
+    const u16 m = kbm_menu_buttons();
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PORT_MENU_MOUSE"); on = !(e && *e == '0'); }
+    if (!on || !s_menu_mouse) return btns;
     btns = (u16)(btns & ~(mouse_btns & ~kb_btns));
     if (!g_kbm_capture) return btns;
-    u16 m = 0;
-    if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) m |= CELL_PAD_CTRL_CROSS;
-    if (GetAsyncKeyState(VK_RBUTTON) & 0x8000) m |= CELL_PAD_CTRL_CIRCLE;
     btns |= pad_kb_confirm(m);
     if (wheel_up) btns |= CELL_PAD_CTRL_UP;
     if (wheel_down) btns |= CELL_PAD_CTRL_DOWN;
@@ -1095,8 +1115,12 @@ static void pad_poll_keyboard(void)
         lx = ly = 0;   /* the stick would fight the d-pad on some screens */
         menu_raw = 1;  /* v162b: menus read raw buttons -- the controller-screen swap (e.g. crouch <-> d-pad up) must not apply */
       } }
-    if (g_port_front_end)
+    /* the front end's screens read raw buttons like the in-game menus (v162b): otherwise the controller-screen swap
+       reaches the buttons added here, and a custom layout turns the wheel into L2 */
+    if (g_port_front_end) {
+        menu_raw = 1;
         btns = kbm_menu_mouse(btns, kb_btns, mouse_btns, wheel_up_now, wheel_dn_now);
+    }
     if (g_port_space_start && (GetAsyncKeyState(VK_SPACE) & 0x8000)) btns |= CELL_PAD_CTRL_START;   /* v160v */
     /* v186: the front end's first-run screens (initial setup, notices) say
      * "Press the SPACE bar" -- the relabelled Start prompt -- but only Enter
